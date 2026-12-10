@@ -21,6 +21,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
+import app.rawline.mobile.outbound.types.Csqtt
+import app.rawline.mobile.outbound.types.OlcRtc
 import app.rawline.mobile.outbound.types.Qwdtt
 
 /**
@@ -31,8 +33,8 @@ internal class UrlTestRunner(session: TestSession) : LatencySweep(session) {
 
     override suspend fun run(profiles:List<ProxyEntity>) = coroutineScope {
         val (all,regular)=profiles.partition { it.type in NATIVE_TYPES }
-        // qWDTT and CSQTT both ask VK for credentials: one budget for the two, so a sweep stays below VK's limits.
-        val (vk,native)=all.partition { it.type in listOf("qwdtt","csqtt","mrtt","wdttplus","freeturn") }
+        // qWDTT, CSQTT and vkcalls olcRTC share VK's rate and WebView queue so a sweep stays within limits.
+        val (vk,native)=all.partition(::isVkLaneProfile)
         launch {
             runIndependentProbes(regular, MAX_PARALLEL_PROBES, { session.cancelled }) { profile ->
                 super.run(listOf(profile))
@@ -53,7 +55,8 @@ internal class UrlTestRunner(session: TestSession) : LatencySweep(session) {
     private val relayTimeoutMs = DataStore.relayTestTimeoutMs.toLong()
 
     private suspend fun runRelay(profile: ProxyEntity) {
-        val completed = withTimeoutOrNull(relayTimeoutMs) {
+        val totalTimeoutMs = if (needsAccountTurnAuth(profile)) maxOf(relayTimeoutMs, ACCOUNT_AUTH_BUDGET_MS) + relayTimeoutMs else relayTimeoutMs
+        val completed = withTimeoutOrNull(totalTimeoutMs) {
             super.run(listOf(profile))
             true
         }
@@ -98,10 +101,13 @@ internal class UrlTestRunner(session: TestSession) : LatencySweep(session) {
     /** qWDTT is measured by its own TURN/DTLS handshake, like the original app and the desktop client. */
     private suspend fun ping(profile: ProxyEntity): ProbeResult {
         if (session.cancelled) return ProbeResult(profile.id, error = ERROR_ABORTED, measured = false)
+        val accountAuth = needsAccountTurnAuth(profile)
+        val authBudgetMs = if (accountAuth) maxOf(relayTimeoutMs, ACCOUNT_AUTH_BUDGET_MS) else relayTimeoutMs
+        val totalTimeoutMs = if (accountAuth) authBudgetMs + relayTimeoutMs else relayTimeoutMs
         // Detached so that a ping stuck in a blocking call cannot hold its probe slot past the deadline.
-        val attempt = PING_SCOPE.async { QwdttPing.measure(profile.id, profile.outbound as NativeCarrier, relayTimeoutMs, relayTimeoutMs) }
+        val attempt = PING_SCOPE.async { QwdttPing.measure(profile.id, profile.outbound as NativeCarrier, authBudgetMs, relayTimeoutMs) }
         val outcome = try {
-            withTimeoutOrNull(relayTimeoutMs) { attempt.await() } ?: run {
+            withTimeoutOrNull(totalTimeoutMs) { attempt.await() } ?: run {
                 attempt.cancel()
                 QwdttPing.Outcome(0, "Relay test timed out")
             }
@@ -202,6 +208,18 @@ internal class UrlTestRunner(session: TestSession) : LatencySweep(session) {
     companion object {
         /** The core's errInstanceNotRunning text. */
         const val ERROR_NOT_RUNNING = "instance is not running"
+        internal const val ACCOUNT_AUTH_BUDGET_MS = 45_000L
+
+        internal fun isVkLaneProfile(profile: ProxyEntity): Boolean =
+            profile.type in listOf("qwdtt","csqtt","mrtt","wdttplus","freeturn") ||
+                (profile.outbound as? OlcRtc)?.isVkCalls() == true
+
+        internal fun needsAccountTurnAuth(profile: ProxyEntity): Boolean = when (val outbound = profile.outbound) {
+            is Csqtt -> outbound.version != "2.1.9" && outbound.hashSource != "auto_js" && outbound.vkAuth == "account"
+            is Qwdtt -> outbound.type == "qwdtt" && outbound.vkAuth == "account"
+            is OlcRtc -> outbound.usesAccountTurnAuth()
+            else -> false
+        }
 
         /** Profiles backed by a native client process instead of a sing-box outbound. */
         val NATIVE_TYPES = listOf("qwdtt","csqtt","mrtt","wdttplus","freeturn","openflux","openfluxkey","olcrtc","dnstt","vaydns","slipstream","masterdns","cottendns","soar","s3bypass","aivpn","sstp")

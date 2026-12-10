@@ -38,10 +38,10 @@ class NativeHashPolicyTest {
         assertEquals(54,NativeHashPolicy.preservedWorkers(54,81))
         for(type in listOf("qwdtt","csqtt")) {
             val old=if(type=="csqtt") app.rawline.mobile.outbound.types.Csqtt() else Qwdtt()
-            old.name="workers";old.server="192.0.2.1";old.password="fixture";old.hashSource="manual"
+            old.name="workers";old.server="192.0.2.1";old.password="fixture";old.hashSource="manual";old.vkAuth="anonymous"
             old.hashes=listOf("a","b","c","d");old.workers=108
             val incoming=if(type=="csqtt") app.rawline.mobile.outbound.types.Csqtt() else Qwdtt()
-            incoming.name=old.name;incoming.server=old.server;incoming.password=old.password
+            incoming.name=old.name;incoming.server=old.server;incoming.password=old.password;incoming.vkAuth="anonymous"
             // Provider now supplies three slots; the surviving trailing slot duplicates one of them.
             incoming.hashes=listOf("d","e","f");incoming.workers=9
             NativeHashPolicy.preserve(incoming,listOf(old))
@@ -141,10 +141,10 @@ class NativeHashPolicyTest {
         for(type in listOf("qwdtt","csqtt")) {
             val old=if(type=="csqtt") app.rawline.mobile.outbound.types.Csqtt() else Qwdtt()
             old.name="Example";old.server="192.0.2.1";old.password="fixture";old.hashes=listOf("user_hash_123456789")
-            old.mode="raw";old.turnTcp=type=="csqtt";old.workers=27
+            old.mode="raw";old.turnTcp=type=="csqtt";old.workers=27;old.vkAuth="anonymous"
             val incoming=if(type=="csqtt") app.rawline.mobile.outbound.types.Csqtt() else Qwdtt()
             incoming.name="Example";incoming.server=old.server;incoming.password=old.password
-            incoming.mode="wg";incoming.turnTcp=type!="csqtt";incoming.workers=9
+            incoming.mode="wg";incoming.turnTcp=type!="csqtt";incoming.workers=9;incoming.vkAuth="anonymous"
             NativeHashPolicy.preserve(incoming,listOf(old))
             assertEquals("raw",incoming.mode)
             assertEquals(old.turnTcp,incoming.turnTcp)

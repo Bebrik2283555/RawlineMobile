@@ -1,83 +1,25 @@
-<div align="center">
+# RawlineMobile (Fork)
 
-<img src="docs/screenshots/icon.png" width="128" alt="Rawline">
+**Форк:** [ttrroyy/RawlineMobile](https://github.com/ttrroyy/RawlineMobile) (ветка `dev`)  
+**Базовая версия:** `1.1.9` (`VERSION_CODE 115`, `THRONE_CORE_REF 75b842b`)
 
-# RawlineMobile
+Android-клиент на ядрах `sing-box` и `Xray` с поддержкой `qWDTT`, `CSQTT`, `olcRTC`, `MRTT`, `FreeTurn` и других транспортов.
 
-**Android-клиент на ядрах sing-box и Xray**
+---
 
-Форк [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid)
+## Что отличается от оригинала
 
-![Android](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)
-![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
-![Go](https://img.shields.io/badge/Go-00ADD8?style=for-the-badge&logo=go&logoColor=white)
-[![sing-box](https://img.shields.io/badge/sing--box-1F2937?style=for-the-badge)](https://github.com/SagerNet/sing-box)
-[![Xray](https://img.shields.io/badge/Xray-2563EB?style=for-the-badge)](https://github.com/XTLS/Xray-core)
+- **Убраны WakeLock'и (`BoxInstance.kt`):** удалены `PARTIAL_WAKE_LOCK` (`cpuLock`) и `WifiManager.WifiLock` (`wifiLock`) при работе carrier-профилей — устройство может засыпать при выключенном экране, а истёкшие в глубоком сне сессии переподключаются через `checkAfterWake()` при разблокировке.
+- **Обновлён qWDTT до `1.5.1` и режим VK Teams:** добавлены `scripts/prepare_qwdtt151.py` и `scripts/prepare_qwdtt_teams.py`; обновлены `Qwdtt.kt`, `QwdttPing.kt`, `VkTurnPayload.kt`, `VkTurnScripts.kt`, `NativeHashPolicy.kt`, `NativeCaptchaPolicy.kt`, `CarrierCaptchaBridge.kt`, `MobileCaptchaController.kt`.
+- **Поддержка VK Teams в CSQTT и olcRTC:**
+  - `CSQTT`: добавлен `scripts/prepare_csqtt_teams_mobile.py` и режим `vk_auth="teams"` в `Csqtt.kt`.
+  - `olcRTC`: добавлен режим `vk_auth="teams"` в `OlcRtc.kt`, обновлена обёртка `carriers/olcrtc/main.go` и `scripts/prepare_mobile_olcrtc.py`.
+- **Доработки carrier-подсистемы и тестов:** обновлены `CarrierPool.kt`, `CarrierPlan.kt`, `CarrierProcess.kt`, `CarrierLogRedactor.kt`, `CarrierUiRequests.kt`, `NativeTransportSettingsActivity.kt`, `UrlTestRunner.kt` (добавлен `OLCRTC` в `NativeConnectionStatus`), а также юнит-тесты (`FourNativeProfilesTest`, `CsqttRebirthTest`, `OlcRtcLinkTest`, `AccountLabTest`, `NativeSubscriptionImportTest` и др.).
+- **Нативная сборка под Windows:** добавлена папка `win/` (`build.ps1`, `build.cmd`, `README.md`) для сборки APK и carrier-библиотек без WSL.
 
-[![Downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fttrroyy%2FRawlineMobile%2Fdownload-counts%2Fdownloads.json&label=downloads-total&cacheSeconds=3600)](https://github.com/ttrroyy/RawlineMobile/releases)
-
-</div>
-
-Помимо стандартных протоколов sing-box и Xray поддерживает MRTT, qWDTT, CSQTT, WDTT Plus, FreeTurn, olcRTC, OpenFlux, DNSTT, VayDNS, SlipStream, MasterDNS, CottenDNS, Soar, S3 Bypass и обфускацию WireGuard (wg-obfuscator, Phobos, wgobfs) - с подписками, тестом пинга и раздельной маршрутизацией.
-
-<p align="center">
-  <img src="docs/screenshots/home-button.png" width="300" alt="Главный экран с кнопкой подключения">
-  &nbsp;&nbsp;
-  <img src="docs/screenshots/home-switches.png" width="300" alt="Главный экран с переключателями режимов">
-</p>
-
-## Скачать
-
-Свежий APK - в [Releases](https://github.com/ttrroyy/RawlineMobile/releases/latest). Нужен Android 7.0 или новее; сборки есть для arm64-v8a, armeabi-v7a и x86_64. Приложение само сообщает о новых версиях.
-
-## Особенности
-
-**Новые протоколы.** MRTT, qWDTT, CSQTT, WDTT Plus, FreeTurn, olcRTC, OpenFlux, DNS-туннели и S3 Bypass запускаются через оригинальные клиенты этих проектов. Работают как обычные профили: с маршрутизацией, цепочками и тестом пинга.
-
-**Привязка аккаунтов VK и MAX.** Звонки для MRTT, qWDTT, CSQTT и WDTT Plus можно создавать автоматически.
-
-**Деплой сервера.** Сервер MRTT, qWDTT, CSQTT, WDTT Plus или FreeTurn можно развернуть на VPS по SSH прямо из приложения, управлять клиентами и сразу получить ссылку или QR-код профиля. Подробнее - в [docs/vk-relay-deployment.md](docs/vk-relay-deployment.md).
-
-## Протоколы
-
-| Тип | Протоколы |
-|---|---|
-| Стандартные | VLESS, VMess, Trojan, Shadowsocks, ShadowsocksR, SOCKS, HTTP(S), SSH |
-| QUIC | Hysteria, Hysteria2, TUIC, MASQUE |
-| VPN | WireGuard, AmneziaWG, OpenVPN, OpenConnect, SSTP |
-| Другие прокси | ShadowTLS, NaïveProxy, AnyTLS, Mieru, Snell, Juicity, TrustTunnel |
-| VK и WebRTC | MRTT, qWDTT, CSQTT, WDTT Plus, FreeTurn, olcRTC, OpenFlux |
-| DNS-туннели | DNSTT, VayDNS, SlipStream, MasterDNS (и StormDNS), CottenDNS, Soar |
-| Обфускация WireGuard | wg-obfuscator (маскировка STUN и MEDIA под видеозвонок), Phobos (STUN, MEDIA, TLS, режим SOCKS5), wgobfs |
-| S3-хранилище | S3 Bypass |
-
-Также поддерживаются пользовательские outbound, полные конфиги sing-box и Xray, цепочки прокси и дополнительные ядра.
-
-## Как добавить профиль
-
-Кнопка «+» на главном экране: из буфера обмена, по QR-коду, из файла, по ссылке на подписку или вручную. Понимает ссылки всех перечисленных протоколов - в том числе `mrtt://`, `freeturn://`, `qwdtt://`, `csqtt://`, `olcrtc://`, `openflux://`, `dnst://`, `slipnet://`, `masterdns://`, `stormdns://`, `cottendns://`, `soar://` и `phobos://`, - а также JSON-конфиги sing-box и Xray (S3 Bypass импортируется из Xray-конфига с outbound `fedarisha`). Обфускатор WireGuard и ключ Phobos задаются и вручную, в редакторе профиля.
-
-## Сборка
-
-APK собирает CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml), шаги - в [`.github/actions/android-build`](.github/actions/android-build). Нативные клиенты протоколов собираются отдельно ([`carriers.yml`](.github/workflows/carriers.yml)) из закреплённых коммитов оригинальных репозиториев; их архивы и контрольные суммы записаны в [`native-transports.lock.json`](native-transports.lock.json), а `scripts/stage_native_transports.py` скачивает и проверяет их перед сборкой.
+---
 
 ## Лицензия
 
-[GPL-3.0](LICENSE). У клиентов сторонних протоколов свои лицензии - они лежат в приложении рядом с бинарниками (`assets/carrier-licenses`).
-
-## Благодарности
-
-- Ядра: [SagerNet/sing-box](https://github.com/SagerNet/sing-box), [XTLS/Xray-core](https://github.com/XTLS/Xray-core), [RawlineCore](https://github.com/ttrroyy/Rawline)
-- Основа клиента: [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid), [NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid), [SagerNet](https://github.com/SagerNet/SagerNet)
-- VK и WebRTC: [MRTT](https://github.com/ttrroyy/mrtt), [proxy-turn-vk-android](https://github.com/SpaceNeuroX/proxy-turn-vk-android), [amurcanov/csqtt](https://github.com/amurcanov/csqtt), [WDTT Plus](https://github.com/Ivan4537/WDTT-Plus), [free-turn-proxy](https://github.com/hackdiaz-dev/free-turn-proxy), [olcRTC](https://github.com/openlibrecommunity/olcrtc), [OpenFlux](https://github.com/p1neappleXpress/OpenFlux), [openflux-server](https://github.com/wlruscfd/openflux-server)
-- DNS-туннели: [dnstt](https://www.bamsoftware.com/software/dnstt/), [VayDNS](https://github.com/net2share/vaydns), [slipstream-rust](https://github.com/Mygod/slipstream-rust), [MasterDnsVPN](https://github.com/masterking32/MasterDnsVPN), [CottenDNS](https://github.com/TaJirax/cottenDNS), [Soar](https://github.com/getlantern/soar), [dnst-url-spec](https://github.com/net2share/dnst-url-spec), [SlipNet](https://github.com/anonvector/SlipNet), [WhiteDNS](https://github.com/WhiteDNS/WhiteDNS-Android)
-- S3 Bypass и TrustTunnel: [s3-bypass](https://github.com/SpaceNeuroX/s3-bypass), [Xray-core-fedarisha](https://github.com/Fedarisha/Xray-core-fedarisha), [sing-trusttunnel](https://github.com/xchacha20-poly1305/sing-trusttunnel), [TrustTunnelClient](https://github.com/TrustTunnel/TrustTunnelClient)
-- SSTP: [SwiftSSTP](https://github.com/alichdrdzn/swiftsstp)
-- Обфускация WireGuard: [wg-obfuscator](https://github.com/ClusterM/wg-obfuscator), [Phobos](https://github.com/Ground-Zerro/Phobos), [xt_wgobfs](https://github.com/infinet/xt_wgobfs), [rs-wgobfs](https://github.com/infinet/rs-wgobfs)
-- Прочее: [routeprofiles](https://github.com/throneproj/routeprofiles), [sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard), [flag-icons](https://github.com/lipis/flag-icons), шрифт [Geologica](https://github.com/monokromskriftforlag/geologisk)
-
-## Обсуждение и поддержка
-
-[Группа в Telegram](https://t.me/raw_comm)
-
-Понравилось - ставь ⭐ репозиторию: это помогает другим найти проект.
+Распространяется под лицензией **GNU GPL v3** ([LICENSE](LICENSE)).  
+Оригинальный репозиторий: [ttrroyy/RawlineMobile](https://github.com/ttrroyy/RawlineMobile).

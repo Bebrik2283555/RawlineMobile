@@ -58,7 +58,7 @@ class CarrierProcess private constructor(private val process: Process, private v
     private val unavailableCall = AtomicBoolean(false)
     private class UnavailableCall:IllegalStateException("VK: выбранный хеш недоступен; звонок не найден")
     private class TransientStartup:IllegalStateException("Временная ошибка авторизации VK; повторите подключение")
-    private val captcha=CarrierCaptchaBridge(process,allowUi=allowInteractions,client=when(kind) { CarrierKind.CSQTT,CarrierKind.MRTT -> "csqtt"; CarrierKind.WDTTPLUS -> "wdttplus"; CarrierKind.OPENFLUX -> "openflux"; CarrierKind.OPENFLUXKEY -> "openfluxkey"; CarrierKind.FREETURN,CarrierKind.FREETURN_TCP -> "freeturn"; else -> "qwdtt" })
+    private val captcha=CarrierCaptchaBridge(process,allowUi=allowInteractions,client=when(kind) { CarrierKind.CSQTT,CarrierKind.MRTT -> "csqtt"; CarrierKind.OLCRTC -> "olcrtc"; CarrierKind.WDTTPLUS -> "wdttplus"; CarrierKind.OPENFLUX -> "openflux"; CarrierKind.OPENFLUXKEY -> "openfluxkey"; CarrierKind.FREETURN,CarrierKind.FREETURN_TCP -> "freeturn"; else -> "qwdtt" })
     private val health=NativeTransportHealth(
         minimumRecoveryPeak=if(kind==CarrierKind.CSQTT) 10 else if(kind==CarrierKind.MRTT) 1 else 9,
         freeTurn=kind.isFreeTurn,
@@ -125,6 +125,7 @@ class CarrierProcess private constructor(private val process: Process, private v
             onStatus: (NativeConnectionStage) -> Unit = {},
             onCreated: ((CarrierProcess) -> Unit)? = null,
             onWorkers: (Int, Int) -> Unit = { _, _ -> },
+            onOlcRooms: ((OlcRtcRoomsUpdate) -> Unit)? = null,
             launch: (ProcessBuilder) -> Process = { it.start() },
         ): CarrierProcess {
             val hashes=app.rawline.mobile.outbound.json.JsonInput.parseObject(privateJson).array("hashes").size
@@ -144,7 +145,7 @@ class CarrierProcess private constructor(private val process: Process, private v
                     }
                     return startOnce(kind,nativeDirectory,privateDirectory,apiLevel,
                         launchJson,socksPort,bridgeCredentials,
-                        remaining,allowInteractions,onStatus,onCreated,onWorkers,launch)
+                        remaining,allowInteractions,onStatus,onCreated,onWorkers,onOlcRooms,launch)
                 } catch(error:UnavailableCall) {
                     if(attempt==attempts-1) throw error
                     attempt++
@@ -170,6 +171,7 @@ class CarrierProcess private constructor(private val process: Process, private v
             onStatus: (NativeConnectionStage) -> Unit,
             onCreated: ((CarrierProcess) -> Unit)?,
             onWorkers: (Int, Int) -> Unit = { _, _ -> },
+            onOlcRooms: ((OlcRtcRoomsUpdate) -> Unit)? = null,
             launch: (ProcessBuilder) -> Process = { it.start() },
         ): CarrierProcess {
             // withContext may discard a successful return when cancellation wins the
@@ -199,8 +201,9 @@ class CarrierProcess private constructor(private val process: Process, private v
                     val config=File(sessionDirectory,"config.json")
                     check(config.createNewFile()) { "Cannot create private transport configuration" }
                     try {
-                        check(config.setReadable(false, false) && config.setWritable(false, false)
-                            && config.setReadable(true, true) && config.setWritable(true, true)) { "Cannot protect transport configuration" }
+                        val unixPermissions = System.getProperty("os.name")?.contains("Windows", ignoreCase = true) != true
+                        check(!unixPermissions || (config.setReadable(false, false) && config.setWritable(false, false)
+                            && config.setReadable(true, true) && config.setWritable(true, true))) { "Cannot protect transport configuration" }
                         config.writeText(privateJson, Charsets.UTF_8)
                         val launchConfig = if (kind == CarrierKind.WDTTPLUS) org.json.JSONObject(privateJson) else null
                         val command = if (launchConfig != null) {
@@ -303,6 +306,9 @@ class CarrierProcess private constructor(private val process: Process, private v
                                 runCatching { onStatus(running.health.accept(line)) }
                                 if (totalWorkers > 0) running.health.activeWorkers()?.let { runCatching { onWorkers(it.coerceAtMost(totalWorkers), totalWorkers) } }
                                 running.captcha.accept(line)
+                                if(kind == CarrierKind.OLCRTC && onOlcRooms != null) {
+                                    OlcRtcRoomsUpdate.parse(line)?.let { update -> runCatching { onOlcRooms(update) } }
+                                }
                                 if(NativeSessionPolicy.unavailableCall(line)) running.unavailableCall.set(true)
                                 NativeSessionPolicy.startupFailure(line)?.let(redactor::redact)?.let {
                                     running.startupFailure.compareAndSet(null, it)

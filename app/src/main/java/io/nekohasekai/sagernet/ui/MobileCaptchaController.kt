@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import app.rawline.mobile.outbound.types.VkCallHash
 import app.rawline.mobile.ui.MobileSheetDialog as BottomSheetDialog
 
 /** The captcha remains on its real HTTPS address in a bottom sheet. */
@@ -47,8 +48,10 @@ class MobileCaptchaController(private val host: FragmentActivity): AutoCloseable
                     show(id,url,oauthState=tokenState);return
                 }
                 if(intent.getBooleanExtra("turn",false)) {
-                    if(!url.matches(Regex("[A-Za-z0-9_-]{16,512}"))) { reply(id,"error:invalid call hash");return }
-                    show(id,url,true);return
+                    val hash = VkCallHash.strip(url)
+                    if(!hash.matches(Regex("[A-Za-z0-9_-]{8,512}"))) { reply(id,"error:invalid call hash");return }
+                    val client=intent.getStringExtra("client") ?: "qwdtt"
+                    show(id,hash,true,automatic=intent.getBooleanExtra("automatic",false),client=client);return
                 }
                 val client=intent.getStringExtra("client") ?: "qwdtt"
                 if(client=="openflux" || client=="openfluxkey") {
@@ -114,7 +117,7 @@ class MobileCaptchaController(private val host: FragmentActivity): AutoCloseable
             settings.allowFileAccess=false
             settings.allowContentAccess=false
             settings.mixedContentMode=android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            if(automatic) settings.cacheMode=android.webkit.WebSettings.LOAD_NO_CACHE
+            if(automatic && !turn) settings.cacheMode=android.webkit.WebSettings.LOAD_NO_CACHE
             // The original qWDTT app shows both its captcha WebViews as desktop Chrome; CSQTT and WDTT Plus keep the WebView's own agent.
             if(!turn && oauthState==null && client=="qwdtt")
                 settings.userAgentString=CaptchaAutoScripts.desktopUserAgent(android.webkit.WebSettings.getDefaultUserAgent(host))
@@ -138,7 +141,7 @@ class MobileCaptchaController(private val host: FragmentActivity): AutoCloseable
                 androidx.webkit.WebViewCompat.addWebMessageListener(this,"RawlineVkTurn",
                     setOf("https://vk.ru","https://*.vk.ru","https://vk.com","https://*.vk.com")) { _,message,origin,_,_ ->
                     val trusted=runCatching { app.rawline.mobile.bg.carrier.VkRelayOAuth.trustedHttps(java.net.URI(origin.toString())) }.getOrDefault(false)
-                    val payload=if(trusted) runCatching { message.data }.getOrNull()?.let { VkTurnPayload.encode(url,it) } else null
+                    val payload=if(trusted) runCatching { message.data }.getOrNull()?.let { VkTurnPayload.encodeForClient(url,it,client) } else null
                     if(payload!=null && currentId==id) {
                         reply(id,payload);currentId=null;cleanupWeb?.invoke();sheet.dismiss()
                     }
@@ -177,6 +180,14 @@ class MobileCaptchaController(private val host: FragmentActivity): AutoCloseable
                                     view.loadUrl(VkTurnScripts.joinUrlCandidates(url)[turnUrlIndex])
                                 }
                             }
+                            val hostName=runCatching { java.net.URI(address).host.orEmpty().lowercase() }.getOrDefault("")
+                            if(hostName.startsWith("id.vk.") || hostName.startsWith("login.vk.")) {
+                                if(automatic) fail("error:cancelled")
+                                else if(currentId==id && !sheet.isShowing && host.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                                    showOnResume=true
+                                    sheet.show()
+                                }
+                            }
                         }
                     }
                 }
@@ -188,7 +199,7 @@ class MobileCaptchaController(private val host: FragmentActivity): AutoCloseable
                 if(currentId!=id) return
                 val onCaptcha=web.url?.let(::allowed)==true
                 // WDTT Plus: after the page settles, up to 16 probes 350 ms apart, then its watchdogs after the click.
-                if(plus && automatic && onCaptcha && !autoClicked) {
+                if(plus && !turn && automatic && onCaptcha && !autoClicked) {
                     val now=android.os.SystemClock.uptimeMillis()
                     if(settleAt==0L) settleAt=now+CaptchaAutoScripts.wdttPlusSettleMs()
                     if(now>=settleAt) web.evaluateJavascript(CaptchaAutoScripts.wdttPlusCheckbox) { raw ->
@@ -204,7 +215,7 @@ class MobileCaptchaController(private val host: FragmentActivity): AutoCloseable
                         } },CaptchaAutoScripts.wdttPlusThinkMs())
                     }
                 }
-                if(!plus && automatic && onCaptcha && !autoClicked) {
+                if(!plus && !turn && automatic && onCaptcha && !autoClicked) {
                     web.evaluateJavascript(CaptchaAutoScripts.checkbox) { raw ->
                         if(currentId!=id || autoClicked) return@evaluateJavascript
                         if(raw=="\"manual\"") fail("error:slider detected")
@@ -221,7 +232,7 @@ class MobileCaptchaController(private val host: FragmentActivity): AutoCloseable
                 if(turn && onCaptcha) web.evaluateJavascript(VkTurnScripts.AUTO_JOIN_TRY,null)
                 if(turn && onCaptcha) web.evaluateJavascript("window.__rawlineTurnServer || null") { raw ->
                     val token=runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull()
-                    val result=token?.let { VkTurnPayload.encode(url,it) }
+                    val result=token?.let { VkTurnPayload.encodeForClient(url,it,client) }
                     if(!result.isNullOrEmpty() && currentId==id) { reply(id,result);currentId=null;cleanupWeb?.invoke();sheet.dismiss() }
                 }
                 if(!turn && oauthState==null && onCaptcha) web.evaluateJavascript(CaptchaAutoScripts.state) { raw ->
@@ -286,7 +297,7 @@ class MobileCaptchaController(private val host: FragmentActivity): AutoCloseable
             (host.window.decorView as android.view.ViewGroup).addView(body,
                 android.view.ViewGroup.LayoutParams(host.resources.displayMetrics.widthPixels,
                     (host.resources.displayMetrics.heightPixels*.65f).toInt()))
-            web.postDelayed(fallback,app.rawline.mobile.bg.carrier.NativeCaptchaPolicy.automaticTimeout(client))
+            web.postDelayed(fallback,if(turn) 22_000L else app.rawline.mobile.bg.carrier.NativeCaptchaPolicy.automaticTimeout(client))
         } else if(turn) web.postDelayed(fallback,22_000) else {
             if(oauthState==null) expiry.postDelayed(expire,app.rawline.mobile.bg.carrier.NativeCaptchaPolicy.visibleTimeout(client))
             showOnResume=true

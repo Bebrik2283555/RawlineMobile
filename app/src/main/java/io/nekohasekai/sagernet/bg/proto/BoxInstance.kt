@@ -44,8 +44,6 @@ abstract class BoxInstance(
     private var nativeWatchdog:Job?=null
     private var selectorCarrierJob: Job? = null
     private var wakeCheck:Job?=null
-    private var cpuLock:android.os.PowerManager.WakeLock?=null
-    private var wifiLock:android.net.wifi.WifiManager.WifiLock?=null
 
     val boxOrNull: Instance? get() = if (::box.isInitialized) box else null
 
@@ -114,7 +112,7 @@ abstract class BoxInstance(
         }
         try {
             val requiredCarriers = config.carrierPlans.filterNot { it.key in config.optionalCarrierKeys }
-            if(requiredCarriers.any { it.kind in listOf(app.rawline.mobile.bg.carrier.CarrierKind.QWDTT,app.rawline.mobile.bg.carrier.CarrierKind.CSQTT,app.rawline.mobile.bg.carrier.CarrierKind.MRTT,app.rawline.mobile.bg.carrier.CarrierKind.WDTTPLUS,app.rawline.mobile.bg.carrier.CarrierKind.FREETURN,app.rawline.mobile.bg.carrier.CarrierKind.FREETURN_TCP) }) {
+            if(requiredCarriers.any { it.kind in listOf(app.rawline.mobile.bg.carrier.CarrierKind.QWDTT,app.rawline.mobile.bg.carrier.CarrierKind.CSQTT,app.rawline.mobile.bg.carrier.CarrierKind.MRTT,app.rawline.mobile.bg.carrier.CarrierKind.WDTTPLUS,app.rawline.mobile.bg.carrier.CarrierKind.FREETURN,app.rawline.mobile.bg.carrier.CarrierKind.FREETURN_TCP,app.rawline.mobile.bg.carrier.CarrierKind.OLCRTC) }) {
                 nativeStatus=NativeConnectionStatus.Writer(profile.id).also { it.update(NativeConnectionStage.PREPARING) }
             }
             for(plan in requiredCarriers) {
@@ -169,7 +167,6 @@ abstract class BoxInstance(
             config.routeRuleOrigins, config.outboundNames, routeId,
         ))
         startSelectorCarriers()
-        if(config.carrierPlans.isNotEmpty()) holdLocks()
         if(nativeStatus!=null) nativeWatchdog=CoroutineScope(Dispatchers.IO).launch {
             while(isActive) {
                 delay(1000)
@@ -248,24 +245,12 @@ abstract class BoxInstance(
             ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }==true
 
-    /**
-     * The original qWDTT and CSQTT apps hold the CPU and Wi-Fi awake for the whole tunnel: without it the phone's sleep
-     * stops their keepalives and the TURN/DNS sessions expire, so after an unlock nothing is left to resume.
+    /*
+     * shortcut: no wake locks. The original qWDTT and CSQTT apps hold the CPU and Wi-Fi awake for the whole tunnel,
+     * which keeps the device from suspending at all while a carrier profile runs (screen off included). The native
+     * clients' keepalives still wake the CPU with their packets, and a session that expires in deep sleep is
+     * reconnected by checkAfterWake() on unlock; restore the locks if that turns out not to hold.
      */
-    @Suppress("DEPRECATION")
-    private fun holdLocks() {
-        val context=app.rawline.mobile.ktx.app
-        cpuLock=runCatching { app.rawline.mobile.SagerNet.power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,"rawline:native-transport")
-            .apply { setReferenceCounted(false);acquire() } }.onFailure { Logs.w(it) }.getOrNull()
-        val wifi=context.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
-        val mode=if(android.os.Build.VERSION.SDK_INT>=29) android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY else android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
-        wifiLock=runCatching { wifi?.createWifiLock(mode,"rawline:native-transport")?.apply { setReferenceCounted(false);acquire() } }.onFailure { Logs.w(it) }.getOrNull()
-    }
-
-    private fun releaseLocks() {
-        runCatching { cpuLock?.takeIf { it.isHeld }?.release() };cpuLock=null
-        runCatching { wifiLock?.takeIf { it.isHeld }?.release() };wifiLock=null
-    }
 
     private fun isCustomFullConfig(): Boolean = (profile.outbound as? Custom)?.isFullConfig() == true
 
@@ -274,7 +259,6 @@ abstract class BoxInstance(
         selectorCarrierJob = null
         nativeWatchdog?.cancel();nativeWatchdog=null
         wakeCheck?.cancel();wakeCheck=null
-        releaseLocks()
         nativeStatus?.close();nativeStatus=null
         try {
             boxOrNull?.let(CoreRuntime::detachRunning)

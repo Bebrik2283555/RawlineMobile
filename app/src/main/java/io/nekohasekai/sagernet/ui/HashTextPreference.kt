@@ -28,9 +28,10 @@ class HashTextPreference(context: Context) : EditTextPreference(context) {
     }
     override fun onBindViewHolder(holder: PreferenceViewHolder) {
         super.onBindViewHolder(holder)
+        holder.itemView.alpha = if (isEnabled) 1f else 0.5f
         (holder.findViewById(R.id.hash_copy) as? ImageButton)?.apply {
             imageTintList=ColorStateList.valueOf(MobilePalette.accent(context))
-            isEnabled = !text.isNullOrBlank()
+            isEnabled = this@HashTextPreference.isEnabled && !text.isNullOrBlank()
             alpha=if(isEnabled) 1f else .35f
             setOnClickListener { text?.takeIf(String::isNotBlank)?.let { SagerNet.trySetPrimaryClip(it) } }
         }

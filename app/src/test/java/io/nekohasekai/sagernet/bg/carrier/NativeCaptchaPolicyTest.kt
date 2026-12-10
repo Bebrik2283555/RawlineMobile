@@ -17,6 +17,12 @@ class NativeCaptchaPolicyTest {
         assertEquals("error:timeout",NativeCaptchaPolicy.dismissal(true))
         assertEquals("error:cancelled",NativeCaptchaPolicy.dismissal(false))
         assertEquals(10_000L,NativeCaptchaPolicy.AUTOMATIC_TIMEOUT_MS)
+        assertEquals(23_000L,NativeCaptchaPolicy.TURN_SILENT_TIMEOUT_MS)
         assertEquals(60_000L,NativeCaptchaPolicy.VISIBLE_TIMEOUT_MS)
+        assertTrue(NativeCaptchaPolicy.silentTurnAllowed(turn=true,allowUi=false,cancelled=false,linked=true))
+        assertFalse(NativeCaptchaPolicy.silentTurnAllowed(turn=true,allowUi=false,cancelled=false,linked=false))
+        assertFalse(NativeCaptchaPolicy.silentTurnAllowed(turn=true,allowUi=true,cancelled=false,linked=true))
+        assertFalse(NativeCaptchaPolicy.silentTurnAllowed(turn=true,allowUi=false,cancelled=true,linked=true))
+        assertFalse(NativeCaptchaPolicy.silentTurnAllowed(turn=false,allowUi=false,cancelled=false,linked=true))
     }
 }

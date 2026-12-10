@@ -25,7 +25,11 @@ object QwdttPing {
     private val result = Regex("^PING_RESULT\\|([0-9]{1,9})$")
 
     /** The client's log line once VK gave credentials: the handshake budget starts there. */
-    private fun authorized(line: String) = line.contains("[VK Auth] Success") || line.contains("[VK Auth] Using cached credentials")
+    internal fun isAuthorizedLine(line: String) = line.contains("[VK Auth] Success") ||
+        line.contains("[VK Auth] Using cached credentials") ||
+        line.contains("[VK Auth] Account TURN creds received") ||
+        line.contains("[VK Auth] Using injected account creds") ||
+        line.contains("[VK Teams] Креды получены")
 
     suspend fun measure(profileId: Long, profile: NativeCarrier, authBudgetMs: Long, handshakeMs: Long): Outcome = withContext(Dispatchers.IO) {
         val authDeadline = System.nanoTime() + authBudgetMs * 1_000_000
@@ -65,7 +69,7 @@ object QwdttPing {
                 runCatching {
                     process.inputStream.bufferedReader().forEachLine { line ->
                         captcha.accept(line)
-                        if (authorized(line)) handshakeDeadline.compareAndSet(0, System.nanoTime() + handshakeMs * 1_000_000)
+                        if (isAuthorizedLine(line)) handshakeDeadline.compareAndSet(0, System.nanoTime() + handshakeMs * 1_000_000)
                         result.find(line.trim())?.let { latency.set(it.groupValues[1].toInt()) }
                     }
                 }

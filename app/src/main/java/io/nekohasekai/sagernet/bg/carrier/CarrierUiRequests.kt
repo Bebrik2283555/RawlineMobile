@@ -28,9 +28,14 @@ internal object CarrierUiRequests {
                 if(onlyIfIdle) return@locked false
                 previousId=previous.optString("id").takeIf { it.isNotEmpty() && it!=id }
             }
+            val ttlMs = when {
+                automatic && turn -> NativeCaptchaPolicy.silentTurnTimeout()
+                automatic -> NativeCaptchaPolicy.automaticTimeout(client)
+                else -> 5 * 60_000L
+            }
             val json=JSONObject().put("id",id).put("url",url).put("turn",turn).put("automatic",automatic).put("client",client)
                 .put("ownerPid",android.os.Process.myPid())
-                .put("expires",System.currentTimeMillis()+if(automatic) NativeCaptchaPolicy.automaticTimeout(client) else 5*60_000L)
+                .put("expires",System.currentTimeMillis()+ttlMs)
             if(tokenState!=null) json.put("tokenState",tokenState).put("slot",slot)
             val store=file();val out=store.startWrite()
             try { out.write(json.toString().toByteArray(Charsets.UTF_8));store.finishWrite(out) }

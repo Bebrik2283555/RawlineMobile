@@ -16,13 +16,12 @@ internal object VkTurnScripts {
 
             function tryEmitTurnServer(data) {
                 if (!data) return;
-                var ts = data.turn_server;
-                if (!ts && data.response && data.response.turn_server) {
-                    ts = data.response.turn_server;
-                }
+                var joinData = (data.response && data.response.turn_server) ? data.response : data;
+                var ts = joinData ? joinData.turn_server : null;
                 if (ts && ts.username && ts.credential && ts.urls) {
-                    window.__rawlineTurnServer=JSON.stringify(ts);
-                    if(window.RawlineVkTurn) window.RawlineVkTurn.postMessage(JSON.stringify(ts));
+                    var serialized = JSON.stringify(joinData);
+                    window.__rawlineTurnServer = serialized;
+                    if (window.RawlineVkTurn) window.RawlineVkTurn.postMessage(serialized);
                 }
             }
 

@@ -4,9 +4,11 @@ package main
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -141,6 +143,63 @@ func (s *listenerTestSession) SubscriberCanSend() bool { return s.CanSend() }
 func (*listenerTestSession) GetBufferedAmount() uint64 { return 0 }
 func (*listenerTestSession) Reconnect(string)          {}
 
+func startTestSOCKSUpstream(t *testing.T, targetAddr string) (string, int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				buf := make([]byte, 512)
+				if _, err := io.ReadFull(conn, buf[:2]); err != nil {
+					return
+				}
+				nMethods := int(buf[1])
+				if nMethods > 0 {
+					if _, err := io.ReadFull(conn, buf[:nMethods]); err != nil {
+						return
+					}
+				}
+				_, _ = conn.Write([]byte{5, 0})
+				if _, err := io.ReadFull(conn, buf[:4]); err != nil {
+					return
+				}
+				switch buf[3] {
+				case 1:
+					_, _ = io.ReadFull(conn, buf[:6])
+				case 3:
+					_, _ = io.ReadFull(conn, buf[:1])
+					_, _ = io.ReadFull(conn, buf[:int(buf[0])+2])
+				case 4:
+					_, _ = io.ReadFull(conn, buf[:18])
+				default:
+					return
+				}
+				up, err := net.Dial("tcp", targetAddr)
+				if err != nil {
+					_, _ = conn.Write([]byte{5, 4, 0, 1, 0, 0, 0, 0, 0, 0})
+					return
+				}
+				defer up.Close()
+				_, _ = conn.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 0})
+				go func() { _, _ = io.Copy(up, conn) }()
+				_, _ = io.Copy(conn, up)
+			}(c)
+		}
+	}()
+	host, portText, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portText)
+	return host, port
+}
+
 func TestEncryptedHTTPBulkAndRestart(t *testing.T) {
 	base := fixture()
 	cfg, err := makeClient(base)
@@ -157,6 +216,8 @@ func TestEncryptedHTTPBulkAndRestart(t *testing.T) {
 		}
 	}))
 	defer target.Close()
+	proxyHost, proxyPort := startTestSOCKSUpstream(t, target.Listener.Addr().String())
+	targetBase := "http://olcrtc-bulk.test"
 	for iteration := 0; iteration < 2; iteration++ {
 		room := &listenerTestRoom{sessions: make(map[*listenerTestSession]struct{})}
 		providerName := "rawline-local-integration-" + string(rune('0'+iteration))
@@ -166,12 +227,20 @@ func TestEncryptedHTTPBulkAndRestart(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		srvDone := make(chan error, 1)
 		go func() {
-			srvDone <- tunnel.New(tunnel.Config{Provider: providerName, RoomURL: base.Room, Transport: base.Transport, KeyHex: base.Key, AuthHook: func(id string, _ map[string]any) (string, error) {
-				if id != base.DeviceID {
-					t.Error("device identity changed on restart")
-				}
-				return "test-session", nil
-			}}).Run(ctx)
+			srvDone <- tunnel.New(tunnel.Config{
+				Provider:       providerName,
+				RoomURL:        base.Room,
+				Transport:      base.Transport,
+				KeyHex:         base.Key,
+				SOCKSProxyAddr: proxyHost,
+				SOCKSProxyPort: proxyPort,
+				AuthHook: func(id string, _ map[string]any) (string, error) {
+					if id != base.DeviceID {
+						t.Error("device identity changed on restart")
+					}
+					return "test-session", nil
+				},
+			}).Run(ctx)
 		}()
 		room.waitConnected(t, 1)
 		done := make(chan error, 1)
@@ -193,7 +262,7 @@ func TestEncryptedHTTPBulkAndRestart(t *testing.T) {
 		transport := &http.Transport{Proxy: http.ProxyURL(proxy)}
 		httpClient := &http.Client{Transport: transport, Timeout: 3 * time.Second}
 		for n := 0; n < 4; n++ {
-			response, e := httpClient.Get(target.URL + "/ping")
+			response, e := httpClient.Get(targetBase + "/ping")
 			if e != nil {
 				cancel()
 				t.Fatal(e)
@@ -204,7 +273,7 @@ func TestEncryptedHTTPBulkAndRestart(t *testing.T) {
 				t.Fatal("HTTP ping failed")
 			}
 		}
-		response, e := httpClient.Get(target.URL + "/bulk")
+		response, e := httpClient.Get(targetBase + "/bulk")
 		if e != nil {
 			cancel()
 			t.Fatal(e)

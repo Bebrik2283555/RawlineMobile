@@ -1,7 +1,62 @@
 package app.rawline.mobile.bg.carrier
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
+
+data class OlcRtcRoomsUpdate(
+    val primary: String,
+    val primaryExp: Long,
+    val reserve: String,
+    val reserveExp: Long,
+) {
+    companion object {
+        fun parse(line: String): OlcRtcRoomsUpdate? {
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("[OLCRTC_ROOMS]")) return null
+            val payload = trimmed.removePrefix("[OLCRTC_ROOMS]").trim()
+            if (payload.isEmpty()) return null
+            val jsonText = if (payload.startsWith("{")) payload else {
+                val bytes = runCatching {
+                    java.util.Base64.getDecoder().decode(payload)
+                }.recoverCatching {
+                    java.util.Base64.getUrlDecoder().decode(payload)
+                }.getOrNull() ?: return null
+                String(bytes, Charsets.UTF_8)
+            }
+            val obj = runCatching { org.json.JSONObject(jsonText) }.getOrNull() ?: return null
+            val primary = obj.optString("primary", obj.optString("room", "")).trim()
+            val primaryExp = obj.optLong("primary_exp", obj.optLong("room_exp", 0L))
+            val reserve = obj.optString("reserve", "").trim()
+            val reserveExp = obj.optLong("reserve_exp", 0L)
+            if (primary.isEmpty() && reserve.isEmpty() && primaryExp <= 0L && reserveExp <= 0L) return null
+            return OlcRtcRoomsUpdate(primary, primaryExp, reserve, reserveExp)
+        }
+    }
+}
+
+internal object OlcRtcRoomsStore {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+    fun persist(profileId: Long, update: OlcRtcRoomsUpdate) {
+        if (profileId <= 0L) return
+        scope.launch {
+            runCatching {
+                val entity = app.rawline.mobile.database.ProfileManager.getProfile(profileId) ?: return@launch
+                val olc = entity.outbound as? app.rawline.mobile.outbound.types.OlcRtc ?: return@launch
+                if (olc.applyRoomsUpdate(update.primary, update.primaryExp, update.reserve, update.reserveExp)) {
+                    entity.putOutbound(olc)
+                    app.rawline.mobile.database.ProfileManager.updateOutbound(entity)
+                }
+            }.onFailure { app.rawline.mobile.ktx.Logs.w(it) }
+        }
+    }
+}
 
 /** VPN and tests lease the same native session instead of connecting the same device twice. */
 object CarrierPool {
@@ -101,9 +156,14 @@ object CarrierPool {
                 val context=app.rawline.mobile.ktx.app
                 try {
                     val privateJson=NativeSessionPolicy.probeConfig(plan.kind,plan.privateJson,interactive,latencyProbe)
+                    val onOlcRooms: ((OlcRtcRoomsUpdate) -> Unit)? =
+                        if (interactive && plan.kind == CarrierKind.OLCRTC && plan.profileId > 0L) { update ->
+                            OlcRtcRoomsStore.persist(plan.profileId, update)
+                        } else null
                     val started=CarrierProcess.start(plan.kind,java.io.File(context.applicationInfo.nativeLibraryDir),
                         java.io.File(context.cacheDir,"carriers"),android.os.Build.VERSION.SDK_INT,
                         privateJson,plan.port,plan.credentials,allowInteractions=interactive,onStatus=entry::status,onWorkers=entry::workers,
+                        onOlcRooms=onOlcRooms,
                         onCreated={ process -> synchronized(entries) { entry.process=process } })
                     synchronized(entries) { entry.process=started }
                     entry.ready.complete(started)

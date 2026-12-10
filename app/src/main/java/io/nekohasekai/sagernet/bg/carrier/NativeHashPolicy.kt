@@ -78,7 +78,7 @@ object NativeHashPolicy {
             incoming.turnTcp=it.turnTcp
             incoming.captchaMode=it.captchaMode
             if(incoming.type=="qwdtt") {
-                incoming.obfs=it.obfs;incoming.vkAnonPath=it.vkAnonPath;incoming.goDns=it.goDns
+                incoming.obfs=it.obfs;incoming.vkAnonPath=it.vkAnonPath;incoming.vkAuth=it.vkAuth;incoming.goDns=it.goDns
                 if(!incoming.rawPortProvided) incoming.rawPort=it.rawPort
                 if(!incoming.directPortProvided) incoming.directPort=it.directPort
                 if(!incoming.customTurnIpsProvided) incoming.customTurnIps=it.customTurnIps
@@ -86,7 +86,7 @@ object NativeHashPolicy {
             }
             if(incoming is Csqtt && it is Csqtt) {
                 incoming.turnTransport=it.turnTransport;incoming.srtpMode=it.srtpMode;incoming.obfs=it.obfs
-                incoming.vkAnonPath=it.vkAnonPath;incoming.fingerprint=it.fingerprint;incoming.clientIds=it.clientIds
+                incoming.vkAnonPath=it.vkAnonPath;incoming.vkAuth=it.vkAuth;incoming.fingerprint=it.fingerprint;incoming.clientIds=it.clientIds
                 incoming.customTurnIps=it.customTurnIps;incoming.version=it.version
                 // An updated token in the subscription wins; a locally entered one survives an absent one.
                 if(incoming.vkAccessToken.isBlank()) incoming.vkAccessToken=it.vkAccessToken
@@ -103,7 +103,7 @@ object NativeHashPolicy {
                 incoming.engine=it.engine;incoming.rawPort=it.rawPort
             }
             incoming.workers=when(incoming) {
-                is Csqtt -> Csqtt.normalizeWorkers(it.workers)
+                is Csqtt -> Csqtt.normalizeWorkers(it.workers, if(incoming.hashSource=="manual") incoming.vkAuth else "anonymous", incoming.version)
                 is Mrtt -> it.workers.coerceIn(1,Mrtt.MAX_WORKERS)
                 is WdttPlus -> WdttPlus.normalizeWorkers(it.workers,incoming.maxWorkers)
                 else -> preservedWorkers(it.workers,workerLimit(incoming))
@@ -111,8 +111,9 @@ object NativeHashPolicy {
         }
     }
     fun workerLimit(profile:Qwdtt):Int {
-        if(profile is Csqtt) return 100
+        if(profile is Csqtt) return if(profile.vkAuth=="teams" && profile.hashSource=="manual" && profile.version!="2.1.9") 54 else 100
         if(profile is Mrtt) return Mrtt.MAX_WORKERS
+        if(profile.type=="qwdtt" && profile.vkAuth=="teams" && profile.hashSource=="manual") return Qwdtt.TEAMS_MAX_WORKERS
         val slots=if(profile is WdttPlus) 4 else Qwdtt.MAX_HASHES
         val hashes=if(profile.hashSource=="auto") slots else profile.hashes.size.coerceIn(1,slots)
         // WDTT Plus groups 9 workers each up to 108 whatever the hash count.

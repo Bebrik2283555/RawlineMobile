@@ -39,8 +39,11 @@ class AccountLabTest {
         assertNotSame(mrtt, checked)
         assertEquals("max", checked.turnAccount!!.string("provider"))
         assertNull(mrtt.turnAccount)
-        val hashless = Qwdtt().apply { server = "vpn.example.com"; password = "p"; hashes = emptyList(); hashSource = "manual" }
+        val hashless = Qwdtt().apply { server = "vpn.example.com"; password = "p"; hashes = emptyList(); hashSource = "manual"; vkAuth = "account" }
         assertNotNull((CarrierPlan.forValidation(hashless) as Qwdtt).turnAccount)
+        val teamsHashless = Qwdtt().apply { server = "vpn.example.com"; password = "p"; hashes = emptyList(); vkAuth = "teams" }
+        assertSame(teamsHashless, CarrierPlan.forValidation(teamsHashless))
+        assertSame(teamsHashless, CarrierPlan.withLabAccount(teamsHashless, interactive = false))
         val withHashes = Qwdtt().apply { server = "vpn.example.com"; password = "p"; hashes = listOf("a".repeat(16)) }
         assertSame(withHashes, CarrierPlan.forValidation(withHashes))
         val csqtt = Csqtt().apply { server = "vpn.example.com"; password = "p"; hashes = emptyList() }

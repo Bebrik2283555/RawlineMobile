@@ -83,7 +83,7 @@ class CsqttRebirthTest {
     @Test fun workersFollowLegacy250PolicyWithoutDependingOnHashCount() {
         for((request,expected) in listOf(1 to 5,5 to 5,9 to 5,10 to 10,18 to 10,99 to 90,100 to 100,126 to 100))
             assertEquals(expected,Csqtt.normalizeWorkers(request))
-        assertEquals(100,NativeHashPolicy.workerLimit(Csqtt()))
+        assertEquals(100,NativeHashPolicy.workerLimit(Csqtt().apply { vkAuth="anonymous" }))
     }
     @Test fun oldTcpAndOriginalSrtpNamesAreNormalized() {
         val p=Csqtt()

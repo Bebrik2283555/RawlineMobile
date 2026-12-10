@@ -41,8 +41,13 @@ class Csqtt:Qwdtt() {
         version = obj.string("csqtt_version").ifEmpty { "2.5.0" }
         obfs = obj.string("obfs").ifEmpty { "unified" }
         hashes=obj.array("hashes").strings().take(6).map(VkCallHash::strip).filter { it.isNotEmpty() }
-        workers=normalizeWorkers(if(obj.contains("workers")) obj.int("workers") else 18)
+        if(!obj.contains("vk_auth") && (hashes.isNotEmpty() || hashSource!="manual" || vkAccessToken.isNotEmpty())) {
+            vkAuth="anonymous"
+        }
+        val effectiveVkAuth=if(hashSource=="manual") vkAuth else "anonymous"
+        workers=normalizeWorkers(if(obj.contains("workers")) obj.int("workers") else 18, effectiveVkAuth, version)
         return obfs in listOf("audio","video","unified") && vkAnonPath in listOf("vkcalls","legacy","auto_js") &&
+            vkAuth in listOf("teams","account","anonymous") &&
             captchaMode in listOf("auto","wv","rjs") && turnTransport in listOf("udp","tcp","tcp_tls") &&
             srtpMode in listOf("auto","wrap","dtls") && version in listOf("2.5.0","2.1.9") && vkAccessToken.length <= 4096 && vkAccessToken.none(Char::isWhitespace)
     }
@@ -88,18 +93,26 @@ class Csqtt:Qwdtt() {
             if(hashSource=="auto_js") vkAccessToken else "",name)
     }
     override fun privateConfig(port:Int,udpPort:Int,credentials:CarrierBridgeCredentials):JsonObject {
+        val teamsMode=version!="2.1.9" && hashSource=="manual" && vkAuth=="teams"
         require(server.isNotBlank() && serverPort in 1..65535)
         require(password.isNotEmpty() && (password+deviceId).none { it=='|' || it=='\n' || it=='\r' })
-        require(hashSource in listOf("auto","auto_js") || hashes.isNotEmpty()) { "Добавьте хеши VK в профиль или выберите автоматический источник" }
-        require(deviceId.isNotEmpty() && (hashSource in listOf("auto","auto_js") || hashes.size in 1..6) && hashes.distinct().size==hashes.size)
+        require(teamsMode || hashSource in listOf("auto","auto_js") || hashes.isNotEmpty()) { "Добавьте хеши VK в профиль или выберите автоматический источник" }
+        require(deviceId.isNotEmpty() && (teamsMode || hashSource in listOf("auto","auto_js") || hashes.size in 1..6) && hashes.distinct().size==hashes.size)
         require(hashes.all { h -> h.length>=16 && h.none { it==',' || it=='|' || it.isWhitespace() } })
-        require(workers == normalizeWorkers(workers) && obfs in listOf("audio","video","unified"))
+        require(workers == normalizeWorkers(workers, vkAuth, version) && obfs in listOf("audio","video","unified"))
         // The editor validates before the linked account supplies its launch-only token.
         return exportToJson().also {
             // Like TunnelService in 2.5.0: every launch owns a new server session.
             it["generation"]=generation.updateAndGet { previous -> maxOf(previous+1,System.currentTimeMillis()/1000) }
             it["salt"]=java.util.UUID.randomUUID().toString().replace("-", "")
             it["protocol_variant"]=if(version=="2.1.9") "compat" else "legacy"
+            if(version=="2.1.9" || hashSource=="auto_js") it.remove("vk_auth") else it["vk_auth"]=vkAuth
+            if(teamsMode) {
+                it["hashes"]=JsonArray();it["hash_source"]="manual"
+                if(app.rawline.mobile.SagerNet.hasApplication) {
+                    it["teams_cache"]=java.io.File(app.rawline.mobile.ktx.app.noBackupFilesDir,"teams_creds_csqtt.json").absolutePath
+                }
+            }
             it["backend"]="csqtt";it["peer"]=Hosts.displayAddress(server,serverPort)
             it["listen"]=Hosts.displayAddress("127.0.0.1",udpPort);it["socks"]=Hosts.displayAddress("127.0.0.1",port)
             it["socks_user"]=credentials.username;it["socks_pass"]=credentials.password
@@ -108,5 +121,7 @@ class Csqtt:Qwdtt() {
     companion object {
         private val generation=java.util.concurrent.atomic.AtomicLong()
         fun normalizeWorkers(requested: Int) = if(requested <= 5) 5 else maxOf(5, requested.coerceIn(5,100)/10*10)
+        fun normalizeWorkers(requested: Int, vkAuth: String, version: String = "2.5.0"): Int =
+            if (vkAuth == "teams" && version != "2.1.9") requested.coerceIn(1, 54) else normalizeWorkers(requested)
     }
 }

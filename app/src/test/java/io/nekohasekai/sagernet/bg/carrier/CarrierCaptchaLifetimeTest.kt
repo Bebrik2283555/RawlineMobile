@@ -16,11 +16,20 @@ class CarrierCaptchaLifetimeTest {
     }
     @Test fun backgroundProbeRejectsCaptchaWithoutOpeningUi() {
         val output=ByteArrayOutputStream()
-        val bridge=CarrierCaptchaBridge(fake(output),allowUi=false)
+        val bridge=CarrierCaptchaBridge(fake(output),allowUi=false,canSilentTurnAuth={ false })
         bridge.accept("CAPTCHA_SOLVE|wv|https://vk.ru/captcha|secret")
         assertTrue(bridge.interactionRequired)
         assertFalse(bridge.waiting)
         assertEquals("CAPTCHA_RESULT|error:cancelled\n",output.toString("UTF-8"))
+        bridge.close()
+    }
+    @Test fun backgroundProbeRejectsUnlinkedVkTurnWithoutOpeningUi() {
+        val output=ByteArrayOutputStream()
+        val bridge=CarrierCaptchaBridge(fake(output),allowUi=false,client="olcrtc",canSilentTurnAuth={ false })
+        bridge.accept("VK_AUTH_REQUIRED|manual_hash_123456789")
+        assertTrue(bridge.interactionRequired)
+        assertFalse(bridge.waiting)
+        assertEquals("TURN_CREDS|error:cancelled\n",output.toString("UTF-8"))
         bridge.close()
     }
     @Test fun closedBridgeIgnoresQueuedCaptchaWithoutReopeningUi() {

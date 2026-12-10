@@ -35,9 +35,7 @@ class CarrierPlan private constructor(
             val credentials=CarrierBridgeCredentials.fresh()
             return ServerSocket(0,1,loopback).use { tcp -> DatagramSocket(0,loopback).use { udp ->
                 CarrierPlan(profileId,profile.carrierKind,tcp.localPort,key,profile.isTcpOnlyBridge,credentials,
-                    runtimeProfile.privateConfig(tcp.localPort,udp.localPort,credentials).also {
-                        if(profile is Qwdtt && profile.type=="qwdtt" && profile.hashSource=="auto" && !it.contains("turn_account")) it["vk_auth"]="account"
-                    }.toCompact())
+                    runtimeProfile.privateConfig(tcp.localPort,udp.localPort,credentials).toCompact())
             } }
         }
 
@@ -63,16 +61,30 @@ class CarrierPlan private constructor(
                 }
             }
             profile is Qwdtt -> {
-                val account = AccountLab.turnAccount(profile.type, profile.server, profile.serverPort, "vk", interactive)
-                when {
-                    account == null -> {
+                val teamsOrAnon = when {
+                    profile is Csqtt -> profile.version != "2.1.9" && profile.hashSource != "auto_js" && profile.vkAuth != "account"
+                    profile.type == "qwdtt" -> profile.vkAuth != "account"
+                    else -> false
+                }
+                if(teamsOrAnon) {
+                    if(profile.vkAuth == "teams") profile
+                    else {
                         val hashes = AccountLab.hashAccount()
                         NativeHashPolicy.runtimeProfile(profile, hashes.selectedHashes(hashes.selectionKey(profile.type, profile.server, profile.serverPort)),
                             { hashes.hashes(it, interactive) }) { hashes.tokenForCalls(interactive) }
                     }
-                    // CSQTT joins with an account through its own Auto JS: the account's token.
-                    profile is Csqtt -> (copyOf(profile) as Csqtt).also { it.hashSource = "auto_js"; it.vkAnonPath = "auto_js"; it.vkAccessToken = account.string("token") }
-                    else -> copyOf(profile).also { it.turnAccount = account }
+                } else {
+                    val account = AccountLab.turnAccount(profile.type, profile.server, profile.serverPort, "vk", interactive)
+                    when {
+                        account == null -> {
+                            val hashes = AccountLab.hashAccount()
+                            NativeHashPolicy.runtimeProfile(profile, hashes.selectedHashes(hashes.selectionKey(profile.type, profile.server, profile.serverPort)),
+                                { hashes.hashes(it, interactive) }) { hashes.tokenForCalls(interactive) }
+                        }
+                        // CSQTT joins with an account through its own Auto JS: the account's token.
+                        profile is Csqtt -> (copyOf(profile) as Csqtt).also { it.hashSource = "auto_js"; it.vkAnonPath = "auto_js"; it.vkAccessToken = account.string("token") }
+                        else -> copyOf(profile).also { it.turnAccount = account }
+                    }
                 }
             }
             else -> profile
@@ -82,6 +94,7 @@ class CarrierPlan private constructor(
         internal fun forValidation(profile: NativeCarrier): NativeCarrier = when {
             profile is Mrtt -> (copyOf(profile) as Mrtt).also { it.turnAccount = jsonObjectOf("provider" to profile.provider, "token" to "validation") }
             profile is Freeturn -> copyOf(profile).also { it.vkToken = "validation" }
+            profile is Qwdtt && profile.type == "qwdtt" && profile.vkAuth == "teams" -> profile
             profile is Qwdtt && profile.hashSource == "manual" && profile.hashes.isEmpty() && profile !is Csqtt ->
                 copyOf(profile).also { it.turnAccount = jsonObjectOf("provider" to "vk", "token" to "validation") }
             else -> profile

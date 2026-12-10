@@ -13,6 +13,7 @@ open class Qwdtt : Outbound("qwdtt"), app.rawline.mobile.bg.carrier.NativeCarrie
     companion object {
         const val MAX_HASHES = 6
         const val MAX_WORKERS = MAX_HASHES * 27
+        const val TEAMS_MAX_WORKERS = 54
     }
     override val carrierKind get() = CarrierKind.QWDTT
     internal val hashSlots: Int get() = if (carrierKind == CarrierKind.WDTTPLUS) 4 else MAX_HASHES
@@ -37,9 +38,10 @@ open class Qwdtt : Outbound("qwdtt"), app.rawline.mobile.bg.carrier.NativeCarrie
         private set
     var workers=9
     var turnTcp=true
-    var obfs="audio"
+    var obfs="unified"
     var goDns="yandex"
     var vkAnonPath="vkcalls"
+    var vkAuth="teams"
     var captchaMode="auto"
     var deviceId=UUID.randomUUID().toString()
     var deviceIdProvided=false
@@ -85,13 +87,22 @@ open class Qwdtt : Outbound("qwdtt"), app.rawline.mobile.bg.carrier.NativeCarrie
         if(diagKey.isNotEmpty() && Base64Strict.decode(diagKey.trimEnd('='),true)?.size!=32) return false
         customTurnIpsProvided=obj.isString("custom_turn_ips")
         customTurnIps=obj.string("custom_turn_ips").trim()
+        val explicitVkAuth=obj.string("vk_auth").lowercase()
+        val hasImportedCredentials=hashes.isNotEmpty() || hashSource!="manual" || obj.bool("legacy") || obj.string("vk_access_token").isNotEmpty()
+        vkAuth=when {
+            explicitVkAuth in listOf("teams","account","anonymous") -> explicitVkAuth
+            hasImportedCredentials -> "anonymous"
+            else -> "teams"
+        }
         workers=if(obj.contains("workers")) obj.int("workers") else if(obj.contains("workersPerHash")) obj.int("workersPerHash") else 9
-        workers=workers.coerceIn(9,(if(hashSource == "auto") MAX_HASHES else hashes.size.coerceIn(1,MAX_HASHES))*27)/9*9
+        val maxWorkers=if(obj.string("type").let { it.isEmpty() || it=="qwdtt" } && vkAuth=="teams" && hashSource=="manual") TEAMS_MAX_WORKERS
+            else (if(hashSource == "auto") MAX_HASHES else hashes.size.coerceIn(1,MAX_HASHES))*27
+        workers=workers.coerceIn(9,maxWorkers)/9*9
         turnTcp=if(obj.contains("turn_tcp")) obj.bool("turn_tcp") else true
         if(carrierKind==CarrierKind.QWDTT && obj.contains("turn_transport")) {
             turnTcp=when(obj.string("turn_transport").trim().lowercase()) { "tcp","tls" -> true;"udp" -> false;else -> return false }
         }
-        obfs=obj.string("obfs").ifEmpty { "audio" }
+        obfs=obj.string("obfs").ifEmpty { "unified" }
         goDns=obj.string("go_dns").ifEmpty { "yandex" }
         vkAnonPath=obj.string("vk_anon_path").ifEmpty { "vkcalls" }
         captchaMode=obj.string("captcha_mode").ifEmpty { "auto" }
@@ -119,7 +130,7 @@ open class Qwdtt : Outbound("qwdtt"), app.rawline.mobile.bg.carrier.NativeCarrie
         val q=url.query
         if(!q.has("peer")) return false
         val obj=jsonObjectOf("type" to "qwdtt")
-        for(key in listOf("peer","name","pass","password","hashes","hash_source","mode","obfs","go_dns","device_id","vk_anon_path","captcha_mode","dk","diag_key","custom_turn_ips","turn_transport"))
+        for(key in listOf("peer","name","pass","password","hashes","hash_source","mode","obfs","go_dns","device_id","vk_anon_path","vk_auth","captcha_mode","dk","diag_key","custom_turn_ips","turn_transport"))
             if(q.has(key)) obj[key]=q.valueFormDecoded(key)
         for(key in listOf("raw_port","raw","direct_port","direct","workers")) if(q.has(key)) obj[key]=q.value(key).toIntOrNull() ?: return false
         if(q.has("turn_tcp")) obj["turn_tcp"]=q.value(key="turn_tcp") in listOf("1","true")
@@ -136,11 +147,11 @@ open class Qwdtt : Outbound("qwdtt"), app.rawline.mobile.bg.carrier.NativeCarrie
         "hash_source" to hashSource,"password" to password,"hashes" to JsonArray.of(*hashes.toTypedArray()),"mode" to mode,"raw_port" to rawPort,
         "workers" to workers,"turn_tcp" to turnTcp,"obfs" to obfs,"go_dns" to goDns,"device_id" to deviceId,
         "direct_port" to directPort,"diag_key" to diagKey,"custom_turn_ips" to customTurnIps,
-        "vk_anon_path" to vkAnonPath,"captcha_mode" to captchaMode).also {
+        "vk_anon_path" to vkAnonPath,"vk_auth" to vkAuth,"captcha_mode" to captchaMode).also {
             if(manualHashesOverride) it["manual_hashes_override"]=true
             if(wdttLink) { it["legacy"]=true;it["wg_port"]=wdttWgPort;it["local_port"]=wdttLocalPort }
         }
-    override fun exportIdentity()=exportToJson().also { it.remove("tag");it.remove("device_id");it.remove("hash_source");it.remove("manual_hashes_override") }
+    override fun exportIdentity()=exportToJson().also { it.remove("tag");it.remove("device_id");it.remove("hash_source");it.remove("manual_hashes_override");it.remove("vk_auth") }
     override fun exportToLink():String {
         if(wdttLink) return "wdtt://$server:$serverPort:$wdttWgPort:$wdttLocalPort:"+LinkCodec.percentEncodeAll(password)+":"+hashes.joinToString(",")+
             if(name.isNotBlank()) "#"+LinkCodec.percentEncodeAll(name) else ""
@@ -148,6 +159,7 @@ open class Qwdtt : Outbound("qwdtt"), app.rawline.mobile.bg.carrier.NativeCarrie
         url.addQueryItem("peer",Hosts.displayAddress(server,serverPort))
         url.addQueryItem("pass",password);url.addQueryItem("hashes",hashes.joinToString(","))
         for((key,value) in exportToJson()) if(key in listOf("mode","raw_port","workers","obfs","go_dns","device_id","vk_anon_path","captcha_mode")) url.addQueryItem(key,value.toString())
+        if(vkAuth!="teams") url.addQueryItem("vk_auth",vkAuth)
         url.addQueryItem("turn_tcp",if(turnTcp) "1" else "0");url.addQueryItem("name",name)
         url.addQueryItem("direct",directPort.toString())
         if(diagKey.isNotEmpty()) url.addQueryItem("dk",diagKey)
@@ -159,12 +171,23 @@ open class Qwdtt : Outbound("qwdtt"), app.rawline.mobile.bg.carrier.NativeCarrie
         require(server.isNotBlank() && serverPort in 1..65535 && rawPort in 1..65535)
         require(password.isNotEmpty() && password.none { it=='|' || it=='\n' || it=='\r' })
         require(deviceId.isNotEmpty() && deviceId.none { it=='|' || it=='\n' || it=='\r' })
+        val teamsMode=type=="qwdtt" && vkAuth=="teams" && hashSource=="manual"
         val account=turnAccount
-        require(account!=null || hashSource == "auto" || hashes.isNotEmpty()) { "Добавьте хеши VK в профиль или выберите автоматический источник" }
-        require((account!=null || hashSource == "auto" || hashes.size in 1..MAX_HASHES) && workers in 1..MAX_WORKERS)
-        require(mode in listOf("raw","wg") && obfs in listOf("audio","video"))
-        require(vkAnonPath in listOf("vkcalls","legacy") && captchaMode in listOf("auto","wv","rjs"))
+        require(teamsMode || account!=null || hashSource == "auto" || hashes.isNotEmpty()) { "Добавьте хеши VK в профиль или выберите автоматический источник" }
+        val maxWorkers=if(teamsMode) TEAMS_MAX_WORKERS else MAX_WORKERS
+        require((teamsMode || account!=null || hashSource == "auto" || hashes.size in 1..MAX_HASHES) && workers in 1..maxWorkers)
+        require(mode in listOf("raw","wg") && obfs in listOf("audio","video","unified"))
+        require(vkAnonPath in listOf("vkcalls","legacy") && vkAuth in listOf("teams","account","anonymous") && captchaMode in listOf("auto","wv","rjs"))
         return exportToJson().also {
+            if(type=="qwdtt") {
+                it["vk_auth"]=vkAuth
+                if(teamsMode) {
+                    it["hashes"]=JsonArray();it["hash_source"]="manual"
+                    if(app.rawline.mobile.SagerNet.hasApplication) {
+                        it["teams_cache"]=java.io.File(app.rawline.mobile.ktx.app.noBackupFilesDir,"teams_creds_qwdtt.json").absolutePath
+                    }
+                }
+            }
             it["peer"]=Hosts.displayAddress(server,if(mode=="raw") rawPort else serverPort)
             it["listen"]=Hosts.displayAddress("127.0.0.1",udpPort)
             it["socks"]=Hosts.displayAddress("127.0.0.1",port)
@@ -172,7 +195,7 @@ open class Qwdtt : Outbound("qwdtt"), app.rawline.mobile.bg.carrier.NativeCarrie
             it["diag_ports"]="dtls=$serverPort,raw=$rawPort,direct=$directPort"
             it["network_dns"]=JsonArray.of(*DnsTunnel.systemResolvers().toTypedArray())
             // The account's own calls give TURN; the bridge names one worker group per nine workers.
-            if(account!=null) { it["turn_account"]=account;it["hashes"]=JsonArray();it["hash_source"]="manual" }
+            if(account!=null && !teamsMode) { it["turn_account"]=account;it["hashes"]=JsonArray();it["hash_source"]="manual" }
         }
     }
 }

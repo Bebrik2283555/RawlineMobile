@@ -27,8 +27,46 @@ assert s.count(marker) == 1
 s = s.replace(marker, '\t\t"captcha-mode": c.CaptchaMode, "vk-auth": c.VKAuth, "vk-anon-path": c.VKAnonPath,')
 marker = '\tif c.Mode == "" {'
 assert s.count(marker) == 1
-s = s.replace(marker, '\tif c.VKAuth == "" { c.VKAuth = "anonymous" }\n\tif c.VKAuth != "anonymous" && c.VKAuth != "account" { return nil, fmt.Errorf("invalid VK account mode") }\n' + marker)
+s = s.replace(marker, '\tif c.VKAuth == "" { c.VKAuth = "anonymous" }\n\tif c.VKAuth != "anonymous" && c.VKAuth != "account" && c.VKAuth != "teams" { return nil, fmt.Errorf("invalid VK account mode") }\n' + marker)
 p.write_text(s, encoding="utf-8")
+
+p = root / "main.go"
+s = p.read_text(encoding="utf-8")
+stdin_marker = "\t// STDIN для PAUSE/RESUME/STOP и CAPTCHA_RESULT\n\tgo func() {\n\t\tscanner := bufio.NewScanner(os.Stdin)"
+if stdin_marker in s and "scanner.Buffer(" not in s[s.index(stdin_marker):s.index(stdin_marker)+300]:
+    s = s.replace(stdin_marker, stdin_marker + "\n\t\tscanner.Buffer(make([]byte, 4096), 256*1024)", 1)
+account_limit_block = '''\tif getVkAuthMode() == "account" {
+\t\tconst accountMaxWorkers = 4
+\t\tif *numW > accountMaxWorkers {
+\t\t\tlog.Printf("[КЛИЕНТ] Аккаунт VK: TURN-квота ~%d relay на сессию, потоков %d -> %d", accountMaxWorkers, *numW, accountMaxWorkers)
+\t\t\t*numW = accountMaxWorkers
+\t\t}
+\t\tif *numW < 1 {
+\t\t\t*numW = 1
+\t\t}
+\t} else {
+\t\tif *numW < workersPerGroup {
+\t\t\t*numW = workersPerGroup
+\t\t}
+\t\t*numW = (*numW / workersPerGroup) * workersPerGroup
+\t}'''
+if account_limit_block in s:
+    s = s.replace(account_limit_block, '\t*numW = clampQwdttWorkers(*numW)', 1)
+    if "func clampQwdttWorkers(n int) int {" not in s:
+        s += '''
+
+func clampQwdttWorkers(n int) int {
+\tif n > 162 {
+\t\tn = 162
+\t}
+\tif n < workersPerGroup {
+\t\treturn workersPerGroup
+\t}
+\treturn (n / workersPerGroup) * workersPerGroup
+}
+'''
+p.write_text(s, encoding="utf-8")
+
 p = root / "csqtt_bridge.go"
 s = p.read_text(encoding="utf-8")
 a = s.index("\tgo func() {\n\t\tdefer cancel()\n\t\tscanner := bufio.NewScanner(os.Stdin)")
@@ -39,14 +77,29 @@ assert s.count(marker) == 1
 s = s.replace(marker, '''\tgo func() {
         defer cancel()
         scanner := bufio.NewScanner(os.Stdin)
-        scanner.Buffer(make([]byte, 4096), 32768)
+        scanner.Buffer(make([]byte, 4096), 256*1024)
         for scanner.Scan() {
             line := strings.TrimSpace(scanner.Text())
             if line == "STOP" { cancel(); return }
-            if runtime.GOOS == "android" && strings.HasPrefix(line, "CAPTCHA_RESULT|") { send(line) }
+            if runtime.GOOS == "android" && (strings.HasPrefix(line, "CAPTCHA_RESULT|") || strings.HasPrefix(line, "TURN_CREDS|")) { send(line) }
         }
     }()
 ''' + marker)
+cfg_marker = '\tif c.ProtocolVariant != "" && c.ProtocolVariant != "legacy" && c.ProtocolVariant != "compat" {'
+assert s.count(cfg_marker) == 1
+s = s.replace(cfg_marker, '\tif c.VKAuth == "" { c.VKAuth = "anonymous" }\n\tif c.VKAuth != "anonymous" && c.VKAuth != "account" && c.VKAuth != "teams" {\n\t\treturn nil, errors.New("invalid CSQTT VK account mode")\n\t}\n' + cfg_marker)
+scan_buf_marker = "\tscanner := bufio.NewScanner(reader)\n\tscanner.Buffer(make([]byte, 4096), 65536)"
+if scan_buf_marker in s:
+    s = s.replace(scan_buf_marker, "\tscanner := bufio.NewScanner(reader)\n\tscanner.Buffer(make([]byte, 4096), 256*1024)")
+solve_marker = '\t\tif i := strings.Index(line, "CAPTCHA_SOLVE|"); i >= 0 {'
+assert s.count(solve_marker) == 1
+s = s.replace(solve_marker, '''\t\tif i := strings.Index(line, "VK_AUTH_REQUIRED|"); i >= 0 {
+\t\t\tif runtime.GOOS == "android" {
+\t\t\t\tif c.ProbeOnly && !c.InteractiveCaptcha { send("TURN_CREDS|error:cancelled"); continue }
+\t\t\t\tfmt.Println(line[i:]); continue
+\t\t\t}
+\t\t}
+''' + solve_marker)
 marker = '\t\t\tvisible := parts[1] != "auto"'
 assert s.count(marker) == 1
 s = s.replace(marker, '\t\t\tif runtime.GOOS == "android" {\n\t\t\t\tif c.ProbeOnly && !c.InteractiveCaptcha { send("CAPTCHA_RESULT|error:cancelled"); continue }\n\t\t\t\tfmt.Println(line[i:]); continue\n\t\t\t}\n' + marker)
